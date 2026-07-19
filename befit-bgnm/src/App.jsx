@@ -11,7 +11,6 @@ import {
 } from 'lucide-react'
 import { fallbackFitnessTips, fallbackWorkoutMessages, leaderboard, motivationalQuotes, workouts } from './data'
 import { readStored, writeStored } from './lib/storage'
-import { generateFitnessAdvice, isGeminiConfigured } from './services/gemini'
 import WorkoutPlanPage from './pages/WorkoutPlanPage'
 import WorkoutDetailPage from './pages/WorkoutDetailPage'
 import './App.css'
@@ -26,6 +25,12 @@ const blankActivity = [0, 0, 0, 0, 0, 0, 0]
 const pick = (items) => items[Math.floor(Math.random() * items.length)]
 const todayKey = () => new Date().toLocaleDateString('en-CA')
 const weekdayIndex = () => (new Date().getDay() + 6) % 7
+const planWeekKey = () => {
+  const date = new Date()
+  date.setDate(date.getDate() - weekdayIndex())
+  return date.toLocaleDateString('en-CA')
+}
+const emptyPlanSessions = () => ({ week: planWeekKey(), days: [false, false, false, false, false, false, false] })
 
 function getDailyValue(key, choices) {
   const saved = readStored(key, null)
@@ -55,8 +60,13 @@ function App() {
   const [activity, setActivity] = useState(() => readStored('fq-activity', blankActivity))
   const [workoutCompleted, setWorkoutCompleted] = useState(() => readStored('fq-workout-completed', false))
   const [completedExercises, setCompletedExercises] = useState(() => readStored('fq-workout-exercises', [false, false, false]))
+  const [planSessions, setPlanSessions] = useState(() => {
+    const saved = readStored('fq-plan-sessions', null)
+    return saved?.week === planWeekKey() && Array.isArray(saved.days) ? saved : emptyPlanSessions()
+  })
+  const [selectedPlanSession, setSelectedPlanSession] = useState(() => readStored('fq-selected-plan-session', null))
   const [quote] = useState(() => getDailyValue('fq-daily-quote', motivationalQuotes))
-  const [fitnessTip, setFitnessTip] = useState(() => getDailyValue('fq-daily-tip', fallbackFitnessTips))
+  const [fitnessTip] = useState(() => getDailyValue('fq-daily-tip', fallbackFitnessTips))
   const [celebration, setCelebration] = useState(false)
   const [postWorkoutMessage, setPostWorkoutMessage] = useState('')
   const tipRequested = useRef(false)
@@ -67,6 +77,8 @@ function App() {
   useEffect(() => { writeStored('fq-activity', activity) }, [activity])
   useEffect(() => { writeStored('fq-workout-completed', workoutCompleted) }, [workoutCompleted])
   useEffect(() => { writeStored('fq-workout-exercises', completedExercises) }, [completedExercises])
+  useEffect(() => { writeStored('fq-plan-sessions', planSessions) }, [planSessions])
+  useEffect(() => { writeStored('fq-selected-plan-session', selectedPlanSession) }, [selectedPlanSession])
   useEffect(() => { writeStored('fq-user-name', name) }, [name])
   useEffect(() => { writeStored('fq-user-level', level) }, [level])
   useEffect(() => { writeStored('fq-daily-quote', { date: todayKey(), value: quote }) }, [quote])
@@ -78,12 +90,7 @@ function App() {
   useEffect(() => {
     if (tipRequested.current) return
     tipRequested.current = true
-    const saved = readStored('fq-daily-tip', null)
-    if (saved?.date === todayKey()) return
-    if (!isGeminiConfigured()) { writeStored('fq-daily-tip', { date: todayKey(), value: fitnessTip }); return }
-    generateFitnessAdvice('Give one short, actionable daily fitness tip. Return only the tip.')
-      .then((tip) => { setFitnessTip(tip); writeStored('fq-daily-tip', { date: todayKey(), value: tip }) })
-      .catch(() => writeStored('fq-daily-tip', { date: todayKey(), value: fitnessTip }))
+    writeStored('fq-daily-tip', { date: todayKey(), value: fitnessTip })
   }, [fitnessTip])
   const completed = habits.filter(Boolean).length
   const user = { name: name || 'Explorer', level }
@@ -108,15 +115,31 @@ function App() {
     setActivity((current) => current.map((value, day) => day === weekdayIndex() ? value + 1 : value))
     setLevel((current) => Math.max(current, Math.floor((progress.xp + 50) / 500) + 1))
     setPostWorkoutMessage(pick(fallbackWorkoutMessages)); setCelebration(true); fireConfetti()
-    if (isGeminiConfigured()) generateFitnessAdvice('Write one short celebratory message for someone who just completed a workout. Return only the message.').then(setPostWorkoutMessage).catch(() => {})
     window.setTimeout(() => { setCelebration(false); setTab('Overview') }, 4200)
   }
+  const completePlanSession = (dayIndex, session) => {
+    const weeklySessions = planSessions.week === planWeekKey() ? planSessions : emptyPlanSessions()
+    if (weeklySessions.days[dayIndex]) return
+    setPlanSessions({ ...weeklySessions, days: weeklySessions.days.map((done, index) => index === dayIndex ? true : done) })
+    setSelectedPlanSession({ ...session, dayIndex, completed: true })
+    setProgress((current) => {
+      const next = { ...current, streak: current.streak + 1, xp: current.xp + 50, weeklyQuests: current.weeklyQuests + 1, fitnessScore: current.fitnessScore + 10 }
+      setLevel((currentLevel) => Math.max(currentLevel, Math.floor(next.xp / 500) + 1))
+      return next
+    })
+    setActivity((current) => current.map((value, index) => index === dayIndex ? value + 1 : value))
+    setPostWorkoutMessage(`Nice work—${session.focus.toLowerCase()} is complete. Your progress has been updated.`)
+    setCelebration(true)
+    fireConfetti()
+    window.setTimeout(() => setCelebration(false), 3600)
+  }
+  const selectPlanSession = (session, dayIndex) => setSelectedPlanSession({ ...session, dayIndex, completed: Boolean(planSessions.days[dayIndex]) })
 
   const content = screen === 'landing'
     ? <Landing onStart={startQuest} dark={dark} setDark={setDark} progress={progress} name={name} />
     : screen === 'onboarding'
       ? <NameOnboarding onSubmit={saveName} dark={dark} setDark={setDark} />
-      : <Dashboard {...{ tab, setTab, dark, setDark, user, generatePlan, habits, completed, toggleHabit, progress, activity, workoutCompleted, completedExercises, openWorkout, completeExercise, quote, fitnessTip, celebration, postWorkoutMessage, logout }} />
+      : <Dashboard {...{ tab, setTab, dark, setDark, user, generatePlan, habits, completed, toggleHabit, progress, activity, workoutCompleted, completedExercises, openWorkout, completeExercise, planSessions, completePlanSession, selectPlanSession, selectedPlanSession, quote, fitnessTip, celebration, postWorkoutMessage, logout }} />
   return <>{content}<Toaster position="top-center" toastOptions={{ style: { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', fontSize: '13px' } }}/></>
 }
 
@@ -135,20 +158,20 @@ function Dashboard(props) {
   const today = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase()
   const isWorkoutPlan = location.pathname === '/workout-plan'
   const isWorkoutDetail = location.pathname.startsWith('/workout-plan/day-')
-  const heading = isWorkoutDetail ? 'Workout details' : isWorkoutPlan ? 'Workout Plan' : tab === 'Workout' ? 'Workout' : tab === 'Community' ? 'Community' : tab === 'Progress' ? 'Your progress' : `Good morning, ${user.name} ✦`
+  const heading = isWorkoutDetail ? 'Workout details' : isWorkoutPlan ? 'My Plan' : tab === 'Workout' ? 'Workout' : tab === 'Community' ? 'Community' : tab === 'Progress' ? 'Your progress' : `Good morning, ${user.name} ✦`
   const initial = user.name.charAt(0).toUpperCase()
   const selectTab = (label) => {
     if (label === 'My plan') navigate('/workout-plan')
     else { navigate('/'); setTab(label) }
   }
   const selectedTab = isWorkoutPlan || isWorkoutDetail ? 'My plan' : tab
-  return <div className="app-shell"><aside className="sidebar"><Brand /><nav className="side-nav">{navItems.map(({label, icon: Icon}) => <button key={label} onClick={() => selectTab(label)} className={selectedTab === label ? 'active' : ''}><Icon size={19}/>{label}{label === 'Community' && <i>3</i>}</button>)}</nav><div className="sidebar-bottom"><button onClick={() => setSettingsOpen((open) => !open)}><Settings size={18}/>Settings</button>{settingsOpen && <motion.div className="settings-menu" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}><button onClick={logout}><LogOut size={16}/>Log out</button></motion.div>}<ThemeButton dark={dark} setDark={setDark}/></div></aside><main className="dashboard-main"><header className="dash-header"><div><p className="date-text">{today}</p><h1>{heading}</h1></div><div className="header-actions"><div className="header-avatar">{initial}</div></div></header><AnimatePresence mode="wait">{isWorkoutDetail ? <WorkoutDetailPage key={location.pathname} /> : isWorkoutPlan ? <WorkoutPlanPage key="workout-plan" /> : tab === 'Workout' ? <WorkoutView key="workout" {...props}/> : tab === 'Community' ? <CommunityView key="community"/> : tab === 'Progress' ? <ProgressView key="progress" {...props}/> : <Overview key="overview" {...props}/>}</AnimatePresence></main><nav className="mobile-nav">{navItems.map(({label, icon: Icon}) => <button key={label} onClick={() => selectTab(label)} className={selectedTab === label ? 'active' : ''}><Icon size={19}/><span>{label.split(' ')[0]}</span></button>)}</nav><AnimatePresence>{celebration && <Celebration message={postWorkoutMessage}/>}</AnimatePresence></div>
+  return <div className="app-shell"><aside className="sidebar"><Brand /><nav className="side-nav">{navItems.map(({label, icon: Icon}) => <button key={label} onClick={() => selectTab(label)} className={selectedTab === label ? 'active' : ''}><Icon size={19}/>{label}{label === 'Community' && <i>3</i>}</button>)}</nav><div className="sidebar-bottom"><button onClick={() => setSettingsOpen((open) => !open)}><Settings size={18}/>Settings</button>{settingsOpen && <motion.div className="settings-menu" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}><button onClick={logout}><LogOut size={16}/>Log out</button></motion.div>}<ThemeButton dark={dark} setDark={setDark}/></div></aside><main className="dashboard-main"><header className="dash-header"><div><p className="date-text">{today}</p><h1>{heading}</h1></div><div className="header-actions"><div className="header-avatar">{initial}</div></div></header><AnimatePresence mode="wait">{isWorkoutDetail ? <WorkoutDetailPage key={location.pathname} /> : isWorkoutPlan ? <WorkoutPlanPage key="workout-plan" user={user} planSessions={props.planSessions} onCompleteSession={props.completePlanSession} onSelectSession={props.selectPlanSession} /> : tab === 'Workout' ? <WorkoutView key="workout" {...props}/> : tab === 'Community' ? <CommunityView key="community" user={user} progress={props.progress}/> : tab === 'Progress' ? <ProgressView key="progress" {...props}/> : <Overview key="overview" {...props}/>}</AnimatePresence></main><nav className="mobile-nav">{navItems.map(({label, icon: Icon}) => <button key={label} onClick={() => selectTab(label)} className={selectedTab === label ? 'active' : ''}><Icon size={19}/><span>{label.split(' ')[0]}</span></button>)}</nav><AnimatePresence>{celebration && <Celebration message={postWorkoutMessage}/>}</AnimatePresence></div>
 }
 
-function Overview({ habits, completed, toggleHabit, setTab, progress, activity, workoutCompleted, openWorkout, quote, generatePlan }) { return <motion.div className="dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}><Stats progress={progress}/><div className="dashboard-grid"><WorkoutCard workoutCompleted={workoutCompleted} openWorkout={openWorkout} generatePlan={generatePlan}/><ScoreCard progress={progress}/></div><div className="lower-grid"><section className="card activity-card"><div className="section-heading"><div><h2>Activity Overview</h2><p>Your movement this week</p></div></div><ActivityChart activity={activity}/></section><section className="card habit-card"><div className="section-heading"><div><h2>Weekly habits</h2><p>{completed}/7 days completed</p></div><span className="habit-progress">{Math.round(completed/7*100)}%</span></div><div className="habit-days">{weekday.map((day,i) => <button key={i} onClick={() => toggleHabit(i)} className={habits[i] ? 'done' : ''}><span>{day}</span><i>{habits[i] ? <Check size={14}/> : ''}</i></button>)}</div><div className="habit-note"><Leaf size={16}/><span><b>Small steps add up.</b> You've kept your promise for {completed} days.</span></div></section></div><MotivationCard quote={quote}/><section className="card leaderboard-card"><div className="section-heading"><div><span className="eyebrow plain">THIS WEEK</span><h2>Quest leaderboard</h2></div><button className="link-button" onClick={() => setTab('Community')}>View all <ChevronRight size={15}/></button></div><Leaderboard users={leaderboard.slice(0, 4)}/></section></motion.div> }
+function Overview({ habits, completed, toggleHabit, setTab, progress, activity, workoutCompleted, openWorkout, quote, generatePlan, selectedPlanSession }) { return <motion.div className="dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}><Stats progress={progress}/><div className="dashboard-grid"><WorkoutCard workoutCompleted={workoutCompleted} openWorkout={openWorkout} generatePlan={generatePlan} selectedPlanSession={selectedPlanSession}/><ScoreCard progress={progress}/></div><div className="lower-grid"><section className="card activity-card"><div className="section-heading"><div><h2>Activity Overview</h2><p>Your movement this week</p></div></div><ActivityChart activity={activity}/></section><section className="card habit-card"><div className="section-heading"><div><h2>Weekly habits</h2><p>{completed}/7 days completed</p></div><span className="habit-progress">{Math.round(completed/7*100)}%</span></div><div className="habit-days">{weekday.map((day,i) => <button key={i} onClick={() => toggleHabit(i)} className={habits[i] ? 'done' : ''}><span>{day}</span><i>{habits[i] ? <Check size={14}/> : ''}</i></button>)}</div><div className="habit-note"><Leaf size={16}/><span><b>Small steps add up.</b> You've kept your promise for {completed} days.</span></div></section></div><MotivationCard quote={quote}/><section className="card leaderboard-card"><div className="section-heading"><div><span className="eyebrow plain">THIS WEEK</span><h2>Quest leaderboard</h2></div><button className="link-button" onClick={() => setTab('Community')}>View all <ChevronRight size={15}/></button></div><Leaderboard users={leaderboard.slice(0, 4)}/></section></motion.div> }
 
 function Stats({ progress }) { return <section className="stats-row"><Stat icon={<Flame fill="#fb7757"/>} value={progress.streak} label="Day streak" tone="peach"/><Stat icon={<Zap fill="#8f70f6"/>} value={progress.xp.toLocaleString()} label="Total XP" tone="purple"/><Stat icon={<Target/>} value={progress.weeklyQuests} label="Weekly quests" tone="green"/><Stat icon={<Activity/>} value={progress.fitnessScore} label="Fitness score" tone="blue"/></section> }
-function WorkoutCard({ workoutCompleted, openWorkout, generatePlan }) { return <section className="workout-section card"><div className="section-heading"><div><span className="eyebrow plain">THIS WEEK'S QUEST</span><h2>Upper body strength</h2><p>Build strength &amp; confidence</p></div><span className="quest-badge"><Dumbbell size={17}/></span></div><div className="workout-meta"><span><CalendarDays size={16}/> 42 min</span><span><Activity size={16}/> Intermediate</span><span><Flame size={16}/> 320 kcal</span></div><div className="workout-exercises">{workouts.map((item, i) => <div key={item.name}><span>{String(i+1).padStart(2,'0')}</span><b>{item.name}</b><small>{item.detail}</small><Check size={16}/></div>)}</div><button className="button full-button" onClick={openWorkout}><Play size={16} fill="currentColor"/> {workoutCompleted ? 'Redo Workout' : 'Start Workout'}</button><button className="generate-plan-button" onClick={generatePlan}><Sparkles size={15}/> Generate Plan</button></section> }
+function WorkoutCard({ workoutCompleted, openWorkout, generatePlan, selectedPlanSession }) { const sessionExercises = selectedPlanSession?.exercises?.slice(0, 3).map((exercise) => ({ name: exercise.name, detail: exercise.sets })) || workouts; const title = selectedPlanSession?.focus || 'Upper body strength'; return <section className="workout-section card"><div className="section-heading"><div><span className="eyebrow plain">{selectedPlanSession ? 'SYNCED FROM MY PLAN' : "THIS WEEK'S QUEST"}</span><h2>{title}</h2><p>{selectedPlanSession?.completed ? 'Session complete — your progress is up to date.' : selectedPlanSession ? 'Your selected personalized training session.' : 'Build strength & confidence'}</p></div><span className="quest-badge"><Dumbbell size={17}/></span></div><div className="workout-meta"><span><CalendarDays size={16}/> {selectedPlanSession?.duration || '42 min'}</span><span><Activity size={16}/> {selectedPlanSession?.level || 'Intermediate'}</span><span><Flame size={16}/> {selectedPlanSession?.completed ? '+50 XP earned' : 'Ready to train'}</span></div><div className="workout-exercises">{sessionExercises.map((item, i) => <div key={item.name}><span>{String(i+1).padStart(2,'0')}</span><b>{item.name}</b><small>{item.detail}</small><Check size={16}/></div>)}</div><button className="button full-button" onClick={selectedPlanSession ? generatePlan : openWorkout}><Play size={16} fill="currentColor"/> {selectedPlanSession ? 'Open My Plan' : workoutCompleted ? 'Redo Workout' : 'Start Workout'}</button><button className="generate-plan-button" onClick={generatePlan}><Sparkles size={15}/> {selectedPlanSession ? 'Change today’s session' : 'Generate Plan'}</button></section> }
 function ScoreCard({ progress }) { const degrees = Math.min(progress.fitnessScore, 100) * 3.6; return <section className="score-section card"><div className="section-heading"><div><span className="eyebrow plain">YOUR MOMENTUM</span><h2>Fitness score</h2></div><button className="dots">•••</button></div><div className="score-wrap"><div className="score-ring" style={{ background: `conic-gradient(var(--purple) 0deg ${degrees}deg, var(--line) ${degrees}deg)` }}><div><b>{progress.fitnessScore}</b><span>/ 100</span><small>{progress.fitnessScore ? 'Great' : 'Start here'}</small></div></div><p>Complete workouts to build your <b>fitness score</b>.</p></div><div className="score-breakdown"><span><i className="green-dot"></i>Consistency <b>{progress.weeklyQuests}</b></span><span><i className="orange-dot"></i>Intensity <b>{progress.fitnessScore}</b></span></div></section> }
 
 function ProgressView({ activity, progress, quote, fitnessTip }) { return <motion.div className="dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><Stats progress={progress}/><section className="card activity-card progress-activity"><div className="section-heading"><div><h2>Activity Overview</h2><p>Your movement this week</p></div></div><ActivityChart activity={activity}/></section><div className="dashboard-grid progress-grid"><ScoreCard progress={progress}/><DailyTipCard tip={fitnessTip}/></div><MotivationCard quote={quote}/></motion.div> }
@@ -159,8 +182,8 @@ function ActivityChart({ activity }) { const hasActivity = activity.some((value)
 function MotivationCard({ quote }) { return <section className="card motivation-card"><Sparkles size={18}/><div><span className="eyebrow plain">DAILY MOTIVATION</span><p>“{quote}”</p></div></section> }
 function DailyTipCard({ tip }) { return <section className="card daily-tip-card"><Leaf size={20}/><div><span className="eyebrow plain">TODAY'S FITNESS TIP</span><p>{tip}</p></div></section> }
 function Stat({ icon, value, label, tone }) { return <article className={'stat-card '+tone}><span>{icon}</span><div><b>{value}</b><small>{label}</small></div></article> }
-function Leaderboard({ users }) { return <div className="leaderboard-list">{users.map((person, index) => <div key={person.name}><span className={'rank r'+index}>{index + 1}</span><b>{person.name}</b><strong>{person.xp.toLocaleString()} XP</strong></div>)}</div> }
-function CommunityView() { return <motion.div className="dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}><section className="card leaderboard-card"><div className="section-heading"><div><span className="eyebrow plain">FITQUEST COMMUNITY</span><h2>Quest leaderboard</h2><p>See how this week's explorers are progressing.</p></div><Trophy size={20} color="var(--purple)"/></div><Leaderboard users={leaderboard}/></section><section className="card community-card"><div className="section-heading"><div><span className="eyebrow plain">STAY CONNECTED</span><h2>Join the FitQuest Community</h2></div><Users size={20} color="var(--purple)"/></div><div className="community-contact"><MessageCircle size={20}/><div><b>Discord</b><small>FitQuest Community</small></div><span>discord.gg/fitquest-community</span></div><div className="community-contact"><Mail size={20}/><div><b>Gmail</b><small>Email</small></div><span>support@fitquest.app</span></div></section></motion.div> }
+function Leaderboard({ users }) { return <div className="leaderboard-list">{users.map((person, index) => <div key={`${person.name}-${index}`} className={person.isYou ? 'is-you' : ''}><span className={'rank r'+index}>{index + 1}</span><b>{person.name}{person.isYou && <small>YOU</small>}</b><strong>{person.xp.toLocaleString()} XP</strong></div>)}</div> }
+function CommunityView({ user, progress }) { const communityUsers = [...leaderboard, { name: user.name, xp: progress.xp, isYou: true }].sort((first, second) => second.xp - first.xp); return <motion.div className="dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}><section className="card leaderboard-card"><div className="section-heading"><div><span className="eyebrow plain">FITQUEST COMMUNITY</span><h2>Quest leaderboard</h2><p>Your latest XP is synced here when you complete a My Plan session.</p></div><Trophy size={20} color="var(--purple)"/></div><Leaderboard users={communityUsers}/></section><section className="card community-card"><div className="section-heading"><div><span className="eyebrow plain">STAY CONNECTED</span><h2>Join the FitQuest Community</h2></div><Users size={20} color="var(--purple)"/></div><div className="community-contact"><MessageCircle size={20}/><div><b>Discord</b><small>FitQuest Community</small></div><span>discord.gg/fitquest-community</span></div><div className="community-contact"><Mail size={20}/><div><b>Gmail</b><small>Email</small></div><span>support@fitquest.app</span></div></section></motion.div> }
 function Celebration({ message }) { return <motion.div className="celebration-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><motion.section className="celebration-card" initial={{ scale: .86, y: 20 }} animate={{ scale: 1, y: 0 }}><span className="celebration-emoji">🎉</span><h2>Workout Complete!</h2><p>{message}</p><div><span>+50 XP</span><span>Streak Increased</span><span>Weekly Quest Updated</span><span>Fitness Score Improved</span></div></motion.section></motion.div> }
 
 export default App

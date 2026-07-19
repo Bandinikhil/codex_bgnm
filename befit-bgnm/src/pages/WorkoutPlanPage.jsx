@@ -1,55 +1,32 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Bot, CalendarDays, Search, Send, Sparkles } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
-import DayCard from '../components/DayCard'
-import { workoutDays } from '../data/workoutDays'
-import { generateFitnessAdvice } from '../services/gemini'
+import { Bot, Send, Sparkles } from 'lucide-react'
+import PlanQuestionnaire from '../components/PlanQuestionnaire'
+import PersonalPlanExperience from '../components/PersonalPlanExperience'
+import { getMockCoachReply } from '../data/personalizedPlan'
+import { readStored, writeStored } from '../lib/storage'
 
-export default function WorkoutPlanPage() {
-  const navigate = useNavigate()
+const profileStorageKey = 'fq-plan-profile'
+
+function QuickCoach() {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-
-  const askGemini = async (event) => {
+  const askCoach = (event) => {
     event.preventDefault()
-    if (!question.trim() || loading) return
-    setLoading(true)
-    setError('')
-    setAnswer('')
-    try {
-      setAnswer(await generateFitnessAdvice(`Answer this fitness, nutrition, or wellness question: ${question.trim()}`))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to get an answer right now.')
-    } finally {
-      setLoading(false)
-    }
+    if (!question.trim()) return
+    setAnswer(getMockCoachReply(question))
   }
+  return <section className="quick-coach-card"><div><span><Bot size={17} /> QUICK COACH</span><p>Need a nudge before you start? Ask a practical fitness question.</p></div><form onSubmit={askCoach}><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about recovery, protein, or warming up…" aria-label="Ask your fitness coach" /><button className="button small-button" type="submit" disabled={!question.trim()}><Send size={14} /> Ask</button></form>{answer && <motion.p className="quick-coach-answer" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>{answer}</motion.p>}</section>
+}
 
-  return <motion.section className="workout-plan-page dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-    <section className="gemini-search-card">
-      <div className="gemini-search-heading"><span><Bot size={18} /> Gemini fitness coach</span><p>Ask about nutrition, training, recovery, or any fitness goal.</p></div>
-      <form className="gemini-search-form" onSubmit={askGemini}>
-        <Search size={18} />
-        <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about diet, workouts, or recovery…" aria-label="Ask the Gemini fitness coach" />
-        <button className="button small-button" type="submit" disabled={loading || !question.trim()}>{loading ? <span className="loader" /> : <Send size={15} />} {loading ? 'Thinking' : 'Ask'}</button>
-      </form>
-      {error && <p className="gemini-search-error" role="alert">{error}</p>}
-      {answer && <motion.div className="gemini-search-answer" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>{answer}</motion.div>}
-    </section>
-    <div className="workout-plan-hero">
-      <div>
-        <span className="eyebrow"><Sparkles size={14} /> YOUR 4-DAY PROGRAM</span>
-        <h2>Choose today’s<br /><em>training focus.</em></h2>
-        <p>Each session is generated only when you open it, so your plan is fresh and tailored to the day ahead.</p>
-      </div>
-      <div className="plan-hero-stat"><CalendarDays size={22} /><span><b>4 days</b><small>Build your rhythm</small></span></div>
-    </div>
-    <div className="plan-page-heading"><div><h2>Your workout split</h2><p>Select a day to create its detailed session with your AI coach.</p></div><span>01 — 04</span></div>
-    <div className="day-card-grid">
-      {workoutDays.map((day) => <DayCard key={day.id} day={day} onSelect={() => navigate(`/workout-plan/${day.id}`)} />)}
-    </div>
-  </motion.section>
+export default function WorkoutPlanPage({ user, planSessions, onCompleteSession, onSelectSession }) {
+  const [profile, setProfile] = useState(() => readStored(profileStorageKey, null))
+  const [editing, setEditing] = useState(false)
+  const saveProfile = (nextProfile) => { writeStored(profileStorageKey, nextProfile); setProfile(nextProfile); setEditing(false) }
+  const showQuestionnaire = !profile || editing
+
+  return <motion.div className="workout-plan-page dash-content" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+    {showQuestionnaire ? <PlanQuestionnaire initialProfile={profile} onComplete={saveProfile} /> : <><PersonalPlanExperience profile={profile} userName={user?.name} completedDays={planSessions?.days} onCompleteSession={onCompleteSession} onSelectSession={onSelectSession} onEdit={() => setEditing(true)} /><QuickCoach /></>}
+    {showQuestionnaire && <aside className="questionnaire-trust"><Sparkles size={17} /><span><b>A plan that learns your rhythm.</b> Your profile is saved only in this browser and powers every recommendation you see.</span></aside>}
+  </motion.div>
 }
