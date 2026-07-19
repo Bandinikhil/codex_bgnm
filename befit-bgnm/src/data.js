@@ -5,8 +5,41 @@ export const workouts = [
 ]
 
 export const leaderboard = [
-  { name: 'Maya Chen', initials: 'MC', level: 18, xp: 3460 },
-  { name: 'Leo Santos', initials: 'LS', level: 15, xp: 3180 },
-  { name: 'Alex Morgan', initials: 'AM', level: 12, xp: 2840, you: true },
-  { name: 'Nina Patel', initials: 'NP', level: 11, xp: 2655 },
+  { name: 'Maya Chen', xp: 8460 },
+  { name: 'Jordan Lee', xp: 7920 },
+  { name: 'Priya Nair', xp: 7450 },
+  { name: 'Leo Santos', xp: 6980 },
+  { name: 'Ava Williams', xp: 6410 },
+  { name: 'Samir Patel', xp: 6025 },
+  { name: 'Nina Patel', xp: 5710 },
+  { name: 'Ethan Brooks', xp: 5340 },
+  { name: 'Sofia Martinez', xp: 4890 },
+  { name: 'Owen Carter', xp: 4520 },
+]
+
+export const motivationalQuotes = [
+  'One workout today is better than none.',
+  'Small progress every day leads to big results.',
+  'Discipline beats motivation.',
+  'Stay consistent.',
+  'Every rep counts.',
+  'Progress over perfection.',
+  "Don't stop until you're proud.",
+  'Your future self will thank you.',
+  'Success starts with consistency.',
+  "Show up even when you don't feel like it.",
+]
+
+export const fallbackFitnessTips = [
+  'Drink enough water before workouts.',
+  'Prioritize sleep for recovery.',
+  'Progressive overload builds strength.',
+  'Stretch after workouts.',
+]
+
+export const fallbackWorkoutMessages = [
+  "Fantastic work! You're building consistency.",
+  'Amazing effort today!',
+  'Keep your streak alive tomorrow.',
+  'Every workout brings you closer to your goal.',
 ]
